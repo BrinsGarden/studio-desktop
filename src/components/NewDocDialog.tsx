@@ -15,6 +15,7 @@ const PRESETS: Preset[] = [
   { id: 'p1824-150', label: 'Poster 18×24 in', note: '150 DPI · 2700×3600 · best for this laptop', inches: [18, 24], dpi: 150 },
   { id: 'p1824-300', label: 'Poster 18×24 in', note: '300 DPI · 5400×7200 · needs lots of memory', inches: [18, 24], dpi: 300 },
   { id: 'p2436-150', label: 'Poster 24×36 in', note: '150 DPI · 3600×5400', inches: [24, 36], dpi: 150 },
+  { id: 'p1114-300', label: 'Poster 11×14 in', note: '300 DPI · 3300×4200', inches: [11, 14], dpi: 300 },
   { id: 'p1117-300', label: 'Poster 11×17 in', note: '300 DPI · 3300×5100', inches: [11, 17], dpi: 300 },
   { id: 'letter', label: 'Letter 8.5×11 in', note: '300 DPI', inches: [8.5, 11], dpi: 300 },
   { id: 'photo46', label: 'Photo 4×6 in', note: '300 DPI', inches: [4, 6], dpi: 300 },
