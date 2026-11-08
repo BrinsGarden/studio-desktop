@@ -39,6 +39,7 @@ const TOOLS: { id: Tool; label: string; key: string; icon: string }[] = [
   { id: 'cutout', label: 'AI Cutout — click a person', key: 'W', icon: 'wand' },
   { id: 'brush', label: 'Brush', key: 'B', icon: 'brush' },
   { id: 'eraser', label: 'Eraser', key: 'E', icon: 'eraser' },
+  { id: 'bgeraser', label: 'Background Eraser — erases only the color under the +', key: 'Shift+E', icon: 'bgeraser' },
   { id: 'dodge', label: 'Dodge & Burn — paint light and shadow', key: 'O', icon: 'dodge' },
   { id: 'clone', label: 'Clone stamp — Alt+click a source, then paint', key: 'C', icon: 'clone' },
   { id: 'heal', label: 'Healing brush — like clone, but blends in', key: 'J', icon: 'heal' },
@@ -235,6 +236,7 @@ export default function App() {
       else if (k === 's') store.set({ tool: 'swirl' });
       else if (k === 'f') store.set({ tool: 'fire' });
       else if (k === 'b') store.set({ tool: 'brush' });
+      else if (k === 'e' && e.shiftKey) store.set({ tool: st.tool === 'bgeraser' ? 'eraser' : 'bgeraser' });
       else if (k === 'e') store.set({ tool: 'eraser' });
       else if (k === 'i') store.set({ tool: 'eyedropper' });
       else if (k === 'h') store.set({ tool: 'hand' });
@@ -274,6 +276,8 @@ export default function App() {
   const transformMode = useStore((s) => s.transformMode);
   const setRetouch = (patch: Partial<typeof retouch>) => store.set({ retouch: { ...store.state.retouch, ...patch } });
   const setCut = (patch: Partial<typeof cut>) => store.set({ cutout: { ...store.state.cutout, ...patch } });
+  const bgErase = useStore((s) => s.bgErase);
+  const setBg = (patch: Partial<typeof bgErase>) => store.set({ bgErase: { ...store.state.bgErase, ...patch } });
 
   return (
     <div className="app">
@@ -480,6 +484,58 @@ export default function App() {
               </label>
             )}
             <span className="muted">[ ] size</span>
+          </>
+        )}
+        {tool === 'bgeraser' && (
+          <>
+            <Segmented
+              label="Sampling"
+              value={bgErase.sampling}
+              onChange={(v) => setBg({ sampling: v })}
+              options={[
+                { value: 'continuous', label: 'Continuous', title: 'Keeps re-picking the color under the + as you drag' },
+                { value: 'once', label: 'Once', title: 'Picks the color where you first click and only erases that' },
+                { value: 'swatch', label: 'Swatch', title: 'Erases the swatch color (Alt+click the image to pick it)' },
+              ]}
+            />
+            {bgErase.sampling === 'swatch' && (
+              <label className="color-field inline" title="Alt+click the image to pick">
+                <span>Erase</span>
+                <input type="color" value={bgErase.swatch} onChange={(e) => setBg({ swatch: e.target.value })} />
+              </label>
+            )}
+            <Segmented
+              label="Limits"
+              value={bgErase.limits}
+              onChange={(v) => setBg({ limits: v })}
+              options={[
+                { value: 'contiguous', label: 'Contiguous', title: 'Only erases matching color connected to the +' },
+                { value: 'discontiguous', label: 'Anywhere', title: 'Erases matching color anywhere under the brush (gaps in hair, between fingers)' },
+              ]}
+            />
+            <div className="opt-slider">
+              <Slider label="Tolerance" value={bgErase.tolerance} min={0} max={100} unit="%" defaultValue={35} onChange={(v) => setBg({ tolerance: v })} />
+            </div>
+            <div className="opt-slider">
+              <Slider label="Size" value={brush.size} min={1} max={1000} unit="px" onChange={(v) => setBrush({ size: v })} />
+            </div>
+            <div className="opt-slider">
+              <Slider label="Hardness" value={brush.hardness} min={0} max={100} unit="%" onChange={(v) => setBrush({ hardness: v })} />
+            </div>
+            <label className="check" title="Removes leftover background color from soft edges">
+              <input type="checkbox" checked={bgErase.decontam} onChange={(e) => setBg({ decontam: e.target.checked })} />
+              Clean edges
+            </label>
+            <label className="check" title="Never erase colors close to this one (e.g. hair or skin that's near the background color)">
+              <input type="checkbox" checked={bgErase.protect} onChange={(e) => setBg({ protect: e.target.checked })} />
+              Protect
+            </label>
+            {bgErase.protect && (
+              <label className="color-field inline">
+                <input type="color" value={bgErase.protectColor} onChange={(e) => setBg({ protectColor: e.target.value })} />
+              </label>
+            )}
+            <span className="muted">Keep the + on the background · Alt+click picks a color · [ ] size</span>
           </>
         )}
         {tool === 'select' && (

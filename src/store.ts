@@ -4,8 +4,9 @@ import { applyPatch, type PixelPatch } from './engine/brush';
 import type { SelectMode, Selection } from './engine/selection';
 import type { Quality, PickPoint } from './engine/aiProtocol';
 import { DEFAULT_EDGES, type EdgeSettings } from './engine/cutoutPipeline';
+import { DEFAULT_BG_ERASE, type BgEraseSettings } from './engine/bgerase';
 
-export type Tool = 'move' | 'select' | 'cutout' | 'brush' | 'eraser' | 'dodge' | 'clone' | 'heal' | 'remove' | 'swirl' | 'fire' | 'eyedropper' | 'hand';
+export type Tool = 'move' | 'select' | 'cutout' | 'brush' | 'eraser' | 'bgeraser' | 'dodge' | 'clone' | 'heal' | 'remove' | 'swirl' | 'fire' | 'eyedropper' | 'hand';
 
 export type TransformMode = 'free' | 'distort' | 'warp';
 
@@ -94,6 +95,8 @@ export interface AppState {
   brush: BrushSettings;
   /** Brush on a mask hides (black) or reveals (white). Eraser always does the opposite. */
   maskPaint: 'hide' | 'reveal';
+  /** Background Eraser options. */
+  bgErase: BgEraseSettings;
   autoSelect: boolean;
   /** Active selection in document coordinates. */
   selection: Selection | null;
@@ -158,6 +161,7 @@ class Store {
     editMask: false,
     tool: 'move',
     brush: { size: 60, hardness: 50, opacity: 100, color: '#ffffff' },
+    bgErase: { ...DEFAULT_BG_ERASE },
     maskPaint: 'hide',
     autoSelect: true,
     selection: null,

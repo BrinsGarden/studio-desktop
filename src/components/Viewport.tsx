@@ -15,6 +15,7 @@ import {
   cutoutSessionLayerId,
 } from '../cutout';
 import { CloneStroke, Stroke, type StrokeMode } from '../engine/brush';
+import { BgEraseStroke } from '../engine/bgerase';
 import { addImages, createSwirl, ensureDodgeLayer, layerBox } from '../actions';
 import { meshGrid } from '../engine/mesh';
 import { finishHeal, removePending, runRemove } from '../retouch';
@@ -35,7 +36,7 @@ type Gesture =
   | { kind: 'removePaint'; stroke: Stroke; coverage: HTMLCanvasElement; layerId: string }
   | { kind: 'scale'; key: string; id: string; cx: number; cy: number; d0: number; s0: number }
   | { kind: 'rotate'; key: string; id: string; cx: number; cy: number; a0: number; r0: number }
-  | { kind: 'stroke'; stroke: Stroke; layerId: string; target: 'canvas' | 'mask' }
+  | { kind: 'stroke'; stroke: Stroke | BgEraseStroke; layerId: string; target: 'canvas' | 'mask' }
   | { kind: 'select'; mode: 'lasso' | 'rect' | 'ellipse'; op: SelOp; start: Pt; pts: Pt[]; end: Pt }
   | { kind: 'swirl'; pts: Pt[] }
   | { kind: 'cutPick'; start: Pt; end: Pt; moved: boolean; alt: boolean; shift: boolean }
@@ -210,8 +211,22 @@ export default function Viewport() {
       const cutBrush = st.tool === 'cutout' && st.cutout.mode !== 'pick';
       if (st.tool === 'cutout') drawCutoutOverlay(ctx, d, st.cutout.points, { zoom, panX, panY }, gesture.current);
       const retouchBrush = st.tool === 'dodge' || st.tool === 'clone' || st.tool === 'heal' || st.tool === 'remove';
-      if ((st.tool === 'brush' || st.tool === 'eraser' || cutBrush || retouchBrush) && pointer.current.inside) {
+      if ((st.tool === 'brush' || st.tool === 'eraser' || st.tool === 'bgeraser' || cutBrush || retouchBrush) && pointer.current.inside) {
         const r = ((cutBrush ? st.cutout.brush : st.brush.size) / 2) * zoom;
+        if (st.tool === 'bgeraser') {
+          // center crosshair = the hotspot that picks the color to erase
+          const { x: hx, y: hy } = pointer.current;
+          for (const [col, w] of [['rgba(0,0,0,0.8)', 3], ['rgba(255,255,255,0.95)', 1]] as const) {
+            ctx.strokeStyle = col;
+            ctx.lineWidth = w;
+            ctx.beginPath();
+            ctx.moveTo(hx - 5, hy);
+            ctx.lineTo(hx + 5, hy);
+            ctx.moveTo(hx, hy - 5);
+            ctx.lineTo(hx, hy + 5);
+            ctx.stroke();
+          }
+        }
         ctx.lineWidth = 1;
         ctx.strokeStyle = 'rgba(0,0,0,0.8)';
         ctx.beginPath();
@@ -651,6 +666,38 @@ export default function Viewport() {
       return;
     }
 
+    if (st.tool === 'bgeraser') {
+      const sel = d.layers.find((l) => l.id === st.selectedId);
+      if (!sel || sel.kind !== 'image' || !sel.canvas) {
+        store.toast(sel && sel.kind !== 'image' ? 'Rasterize this layer first to erase its background' : 'Select the photo layer to erase');
+        return;
+      }
+      if (st.editMask) {
+        store.toast('Background Eraser works on pixels — click the layer thumbnail (not the mask)');
+        return;
+      }
+      const lp = docToLocal(sel, d, dp.x, dp.y);
+      if (e.altKey) {
+        // Alt+click: pick the background color to erase
+        const px = Math.floor(lp.x);
+        const py = Math.floor(lp.y);
+        if (px < 0 || py < 0 || px >= sel.canvas.width || py >= sel.canvas.height) return;
+        const c = sel.canvas.getContext('2d', { willReadFrequently: true })!.getImageData(px, py, 1, 1).data;
+        const hex = '#' + [c[0], c[1], c[2]].map((v) => v.toString(16).padStart(2, '0')).join('');
+        store.set({ bgErase: { ...st.bgErase, swatch: hex, sampling: 'swatch' } });
+        store.toast(`Erasing ${hex} — sampling set to Swatch`);
+        return;
+      }
+      const diameter = st.brush.size / Math.max(0.001, sel.scale);
+      const clip = st.selection ? selectionMaskForLayer(st.selection, sel, d, st.feather) : null;
+      const stroke = new BgEraseStroke(sel.canvas, diameter, st.brush.hardness, st.brush.opacity, st.bgErase, clip);
+      stroke.to(lp.x, lp.y);
+      gesture.current = { kind: 'stroke', stroke, layerId: sel.id, target: 'canvas' };
+      sel.version++;
+      recomposite();
+      return;
+    }
+
     if (st.tool === 'brush' || st.tool === 'eraser') {
       const sel = d.layers.find((l) => l.id === st.selectedId);
       if (!sel) {
@@ -687,7 +734,7 @@ export default function Viewport() {
     const st = store.state;
     const d = st.doc;
     if (!g || !d) {
-      if (st.tool === 'brush' || st.tool === 'eraser' || st.tool === 'cutout' || st.tool === 'dodge' || st.tool === 'clone' || st.tool === 'heal' || st.tool === 'remove' || polyDraft.current) blit();
+      if (st.tool === 'brush' || st.tool === 'eraser' || st.tool === 'bgeraser' || st.tool === 'cutout' || st.tool === 'dodge' || st.tool === 'clone' || st.tool === 'heal' || st.tool === 'remove' || polyDraft.current) blit();
       return;
     }
     const dp = toDoc(p.x, p.y);
