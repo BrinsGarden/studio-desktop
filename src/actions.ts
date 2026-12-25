@@ -15,7 +15,7 @@ import { dropCaches, getSource, layerMatrix, sourceSize, syncMaskSize } from './
 import { invertSelection, selectAll as selAll, selectionLocalBounds, selectionMaskForLayer, type Pt } from './engine/selection';
 import { centerPath } from './engine/swirl';
 import { identityMesh, warpPreset, type WarpPreset } from './engine/mesh';
-import { capCanvas } from './engine/resample';
+import { capCanvas, downscaleCanvas } from './engine/resample';
 
 export function newDocument(width: number, height: number, dpi: number, name: string, background: string) {
   const doc: Doc = { width, height, dpi, name, background, layers: [] };
@@ -277,16 +277,22 @@ export async function saveProject() {
   const doc = store.state.doc;
   if (!doc) return;
   store.toast('Saving project…');
-  const blob = await serializeProject(doc);
-  download(blob, `${doc.name || 'poster'}.sdproj`);
-  store.set({ dirty: false });
+  try {
+    const blob = await serializeProject(doc, (done, total) => store.toast(`Saving project… ${done}/${total} images`));
+    download(blob, `${doc.name || 'poster'}.sdproj`);
+    store.set({ dirty: false });
+    store.toast(`Saved ${doc.name || 'poster'}.sdproj (${Math.round(blob.size / 1e6)} MB)`);
+  } catch (e) {
+    store.toast(`Save failed: ${(e as Error).message}. Try File › Shrink layers to placed size.`);
+  }
 }
 
 export async function openProject() {
   const [file] = await pickFile('.sdproj,application/json');
   if (!file) return;
   try {
-    const doc = await parseProject(await file.text());
+    store.toast('Opening project…');
+    const doc = await parseProject(file);
     store.load(doc);
     store.toast(`Opened ${doc.name}`);
   } catch (e) {
@@ -664,4 +670,50 @@ export function applyWarpPreset(kind: WarpPreset, bend: number) {
   if (!l || l.kind === 'adjust') return;
   store.updateLayer(l.id, (x) => (x.mesh = warpPreset(kind, bend)), 'Warp preset', `warp:${l.id}`);
   store.set({ transformMode: 'warp', tool: 'move' });
+}
+
+/**
+ * Shrink every image layer's pixels to the size it is actually shown at (plus headroom), keeping its
+ * on-poster size and position. Huge cutouts placed small make projects slow and too big to save.
+ */
+export function shrinkLayersToPlacedSize(headroom = 1.25) {
+  const doc = store.state.doc;
+  if (!doc) return;
+  let count = 0;
+  let before = 0;
+  let after = 0;
+  const plan = new Map<string, { canvas: HTMLCanvasElement; mask: HTMLCanvasElement | null; ratio: number }>();
+  for (const l of doc.layers) {
+    if (l.kind !== 'image' || !l.canvas) continue;
+    const f = Math.abs(l.scale) * headroom;
+    if (f >= 0.85) continue;
+    const w = Math.max(1, Math.round(l.canvas.width * f));
+    const h = Math.max(1, Math.round(l.canvas.height * f));
+    const ratio = w / l.canvas.width;
+    before += l.canvas.width * l.canvas.height;
+    after += w * h;
+    plan.set(l.id, {
+      canvas: downscaleCanvas(l.canvas, w, h),
+      mask: l.mask ? downscaleCanvas(l.mask, w, h) : null,
+      ratio,
+    });
+    count++;
+  }
+  if (!count) {
+    store.toast('All layers are already close to their placed size');
+    return;
+  }
+  for (const id of plan.keys()) dropCaches(id);
+  store.mutate('Shrink layers', (d) => {
+    for (const l of d.layers) {
+      const p = plan.get(l.id);
+      if (!p) continue;
+      l.canvas = p.canvas;
+      if (p.mask) l.mask = p.mask;
+      l.scale = l.scale / p.ratio;
+      l.version++;
+    }
+  });
+  const pct = Math.round((1 - after / before) * 100);
+  store.toast(`Shrank ${count} layer${count === 1 ? '' : 's'} to their placed size (${pct}% fewer pixels)`);
 }

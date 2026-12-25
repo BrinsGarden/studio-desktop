@@ -39,35 +39,104 @@ export function imageLayer(doc: Doc, canvas: HTMLCanvasElement, name: string): L
 }
 
 /* ---------------- project files ---------------- */
-const PROJECT_VERSION = 1;
+/**
+ * v1: one JSON text file with every layer as a base64 PNG data URL. Fine for small projects, but a poster
+ * with many big layers makes a string larger than the browser allows, so saving silently failed.
+ * v2: a small binary container — "SDPROJ2\n", a 4-byte header length, the JSON header, then each layer image
+ * as raw PNG bytes. No base64 bloat, no giant string, and each image is decoded straight from the file.
+ */
+const PROJECT_VERSION = 2;
+const MAGIC = 'SDPROJ2\n';
 
-export async function serializeProject(doc: Doc): Promise<Blob> {
-  const layers = doc.layers.map((l) => ({
-    ...l,
-    canvas: l.canvas ? l.canvas.toDataURL('image/png') : null,
-    mask: l.mask ? l.mask.toDataURL('image/png') : null,
-  }));
-  const json = JSON.stringify({ app: 'studio-desktop', version: PROJECT_VERSION, doc: { ...doc, layers } });
-  return new Blob([json], { type: 'application/json' });
+interface BlobRef {
+  blob: number;
 }
 
-export async function parseProject(text: string): Promise<Doc> {
-  const data = JSON.parse(text);
-  if (data.app !== 'studio-desktop' || !data.doc) throw new Error('Not a Studio Desktop project file');
-  const d = data.doc;
+function canvasToPng(c: HTMLCanvasElement): Promise<Blob> {
+  return new Promise((resolve, reject) =>
+    c.toBlob((b) => (b ? resolve(b) : reject(new Error('Could not encode a layer — it may be too large for this browser'))), 'image/png'),
+  );
+}
+
+export async function serializeProject(doc: Doc, onProgress?: (done: number, total: number) => void): Promise<Blob> {
+  const blobs: Blob[] = [];
+  const total = doc.layers.reduce((n, l) => n + (l.canvas ? 1 : 0) + (l.mask ? 1 : 0), 0);
+  const ref = async (c: HTMLCanvasElement | null): Promise<BlobRef | null> => {
+    if (!c) return null;
+    blobs.push(await canvasToPng(c));
+    onProgress?.(blobs.length, total);
+    return { blob: blobs.length - 1 };
+  };
+  const layers = [];
+  for (const l of doc.layers) layers.push({ ...l, canvas: await ref(l.canvas), mask: await ref(l.mask) });
+  const sizes = blobs.map((b) => b.size);
+  const header = new TextEncoder().encode(JSON.stringify({ app: 'studio-desktop', version: PROJECT_VERSION, sizes, doc: { ...doc, layers } }));
+  const len = new Uint8Array(4);
+  new DataView(len.buffer).setUint32(0, header.length);
+  return new Blob([MAGIC, len, header, ...blobs], { type: 'application/octet-stream' });
+}
+
+function blobToCanvas(b: Blob): Promise<HTMLCanvasElement> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(b);
+    const img = new Image();
+    img.onload = () => {
+      const c = createCanvas(img.naturalWidth, img.naturalHeight);
+      c.getContext('2d')!.drawImage(img, 0, 0);
+      URL.revokeObjectURL(url);
+      resolve(c);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('Bad image data in project'));
+    };
+    img.src = url;
+  });
+}
+
+type Source = string | BlobRef | null | undefined;
+
+async function buildDoc(d: Doc & { layers: Record<string, unknown>[] }, load: (s: Source) => Promise<HTMLCanvasElement | null>): Promise<Doc> {
   const layers: Layer[] = [];
-  for (const l of d.layers) {
+  for (const raw of d.layers) {
+    const l = raw as unknown as Layer & { canvas: Source; mask: Source };
     layers.push({
       ...makeLayer(l.kind, l.name),
       ...l,
       adj: { ...defaultAdjustments(), ...l.adj },
       fx: { ...defaultEffects(), ...l.fx },
-      canvas: l.canvas ? await dataUrlToCanvas(l.canvas) : null,
-      mask: l.mask ? await dataUrlToCanvas(l.mask) : null,
+      canvas: await load(l.canvas),
+      mask: await load(l.mask),
       version: 0,
     });
   }
   return { ...d, layers };
+}
+
+/** Open a project file (v2 binary or v1 JSON). */
+export async function parseProject(file: Blob): Promise<Doc> {
+  const head = new Uint8Array(await file.slice(0, MAGIC.length).arrayBuffer());
+  if (new TextDecoder().decode(head) === MAGIC) {
+    const lenBytes = await file.slice(MAGIC.length, MAGIC.length + 4).arrayBuffer();
+    const len = new DataView(lenBytes).getUint32(0);
+    const start = MAGIC.length + 4;
+    const data = JSON.parse(await file.slice(start, start + len).text());
+    if (data.app !== 'studio-desktop' || !data.doc) throw new Error('Not a Studio Desktop project file');
+    const offsets: number[] = [];
+    let at = start + len;
+    for (const s of data.sizes as number[]) {
+      offsets.push(at);
+      at += s;
+    }
+    return buildDoc(data.doc, async (src) => {
+      if (!src || typeof src === 'string') return src ? dataUrlToCanvas(src) : null;
+      const i = src.blob;
+      return blobToCanvas(file.slice(offsets[i], offsets[i] + data.sizes[i], 'image/png'));
+    });
+  }
+  const data = JSON.parse(await file.text());
+  if (data.app !== 'studio-desktop' || !data.doc) throw new Error('Not a Studio Desktop project file');
+  return buildDoc(data.doc, async (src) => (typeof src === 'string' ? dataUrlToCanvas(src) : null));
 }
 
 /* ---------------- export ---------------- */
